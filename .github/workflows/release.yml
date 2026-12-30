@@ -1,11 +1,13 @@
-# The build in the private source repository pushes a signed installer to the branch "upload".
-# This makes a release of it, then checks that the version before it can really update itself.
-# If not, the release becomes a pre-release, and installed apps stay with the version they have.
+# Builds the commit of the private source repository that the file "source" names, makes a release of
+# it, then checks that the version before it can really update itself. If not, the release becomes a
+# pre-release, and installed apps stay with the version they have.
+# This runs here because it is free in a public repository. Everything it prints is public.
 name: Release
 
 on:
   push:
-    branches: [upload]
+    branches: [main]
+    paths: [source]
 
 permissions:
   contents: write
@@ -16,18 +18,110 @@ env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 
+# PowerShell, the default on Windows, drops the "--" in "pnpm tauri build -- --locked".
 defaults:
   run:
     shell: bash
 
 jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check that the secrets are there
+        env:
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SOURCE_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is missing"; exit 1; }
+          test -n "$SOURCE_KEY" || { echo "::error::SOURCE_DEPLOY_KEY is missing"; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          path: releases
+      - id: source
+        run: echo "commit=$(tr -d '[:space:]' < releases/source)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: qmesis/poem
+          ref: ${{ steps.source.outputs.commit }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          path: poem
+      - id: version
+        working-directory: poem
+        run: |
+          tag="v$(jq -er .version package.json)"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::$tag is already released. Raise the version first."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        working-directory: poem
+      # Compiling the dependencies takes most of the time, and they rarely change.
+      - id: rust
+        run: echo "version=$(rustc --version | tr ' ()' '-')" >> "$GITHUB_OUTPUT"
+      - id: compiled
+        uses: actions/cache/restore@v6
+        with:
+          # Without what belongs to poem itself.
+          path: &compiled |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            poem/src-tauri/target/release/build/*
+            !poem/src-tauri/target/release/build/poem-*
+          key: compiled-${{ steps.rust.outputs.version }}-${{ hashFiles('poem/src-tauri/Cargo.toml', 'poem/src-tauri/Cargo.lock') }}
+          restore-keys: compiled-${{ steps.rust.outputs.version }}-
+      - name: Build and sign
+        working-directory: poem
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        # Only here, so that building the app elsewhere doesn't need the key.
+        run: pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+      - if: steps.compiled.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *compiled
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
+      # The rest is tested before a release. This needs Windows.
+      - name: Check that the app works
+        working-directory: poem
+        run: node scripts/check-desktop.ts src-tauri/target/release/poem.exe
+      - name: Describe the update
+        working-directory: poem
+        run: |
+          upload=../releases/upload
+          mkdir "$upload"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "$upload/poem-setup.exe"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig "$upload/poem-setup.exe.sig"
+          node scripts/latest-json.ts "$upload" "https://github.com/$GH_REPO/releases/download/$TAG/poem-setup.exe"
+          cp scripts/check-update.ts scripts/desktop-app.ts "$upload"
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+      - name: Hand it to the jobs below
+        working-directory: releases
+        run: |
+          # A branch with nothing else in it: a workflow may not push changes to workflows.
+          git checkout --quiet --orphan installer
+          git rm -r --quiet --cached .
+          git add --force upload
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet --message "poem ${{ steps.version.outputs.tag }}"
+          git push --force origin HEAD:refs/heads/installer
+
   publish:
+    needs: build
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.publish.outputs.tag }}
       before: ${{ steps.publish.outputs.before }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: installer
       - id: publish
         run: |
           tag="v$(jq -er .version upload/latest.json)"
@@ -52,6 +146,8 @@ jobs:
       BEFORE: ${{ needs.publish.outputs.before }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: installer
       - uses: actions/setup-node@v6
         with:
           node-version: 24
