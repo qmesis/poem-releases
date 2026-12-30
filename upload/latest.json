@@ -1,0 +1,10 @@
+{
+  "version": "0.7.0",
+  "pub_date": "2026-12-30T18:40:37.504Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTWTF2MnJ0S29sVFBXUjRITmpmdFNzMG1ndzE4RThwQlRic0c2ZHBpTWJrbC9KRDhwaDlKY2I1QWZHUkxiZE8yREVLNE5jOUFMNmF1anZYdkg3c0RnRWgxUFhVWGZnVkE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjU1OTg5CWZpbGU6cG9lbV8wLjcuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MC43LjAKWTd0d1dOV2xoZHZsV3VrRmhQUWE4azVDdGdlRWZOUnIvd2xPZERORkxNNkJ2Y250TEdyZHdLcldMSUhyWDhBRVN0UGhEQlFlbTFrZXdIbDBQdkV4Q3c9PQo=",
+      "url": "https://github.com/qmesis/poem-releases/releases/download/v0.7.0/poem-setup.exe"
+    }
+  }
+}
